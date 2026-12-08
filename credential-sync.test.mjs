@@ -479,4 +479,180 @@ describe("syncSsh remotePath validation", () => {
     // Should NOT contain remotePath error (will fail on connection, but that's fine)
     assert.ok(!stderrOutput.includes("invalid remotePath"));
   });
+
+  it("supports sshPassword, sshArgs (array and string), user, remoteProfile, and expirationField", async () => {
+    home = makeTmpHome();
+    setHome(home);
+    writeCredentials(home, [
+      "[default]",
+      "aws_access_key_id = AKID",
+      "aws_secret_access_key = SECRET",
+      "aws_session_token = TOKEN",
+      "aws_session_expiration = 2099-01-01T00:00:00Z",
+    ].join("\n"));
+
+    const { syncCredentials } = await freshImport("credential-sync.mjs");
+
+    let stderrOutput = "";
+    const origWrite = process.stderr.write;
+    process.stderr.write = (msg) => { stderrOutput += msg; };
+
+    syncCredentials({
+      profile: "default",
+      expirationField: "aws_session_expiration",
+      syncTargets: [
+        {
+          type: "ssh",
+          host: "127.0.0.1",
+          user: "testuser",
+          remoteProfile: "remote-prof",
+          sshPassword: "dummy-password",
+          sshArgs: ["-p", "1"],
+          remotePath: "~/.aws/credentials",
+        },
+        {
+          type: "ssh",
+          host: "127.0.0.1",
+          sshArgs: "-p 1",
+          remotePath: "~/.aws/credentials",
+        },
+      ],
+      syncCooldownSeconds: 0,
+      syncTimeoutSeconds: 1,
+    });
+
+    await new Promise((r) => setTimeout(r, 400));
+    process.stderr.write = origWrite;
+    assert.ok(!stderrOutput.includes("invalid remotePath"));
+  });
+});
+
+// ============================================================================
+// syncWebhook & syncCommand — delivery paths and error handling
+// ============================================================================
+
+describe("syncWebhook and syncCommand execution", () => {
+  let home;
+
+  afterEach(() => {
+    restoreHome();
+    try { rmSync(home, { recursive: true }); } catch {}
+  });
+
+  it("expands env vars in webhook headers and logs connection errors", async () => {
+    home = makeTmpHome();
+    setHome(home);
+    writeCredentials(home, [
+      "[default]",
+      "aws_access_key_id = AKID",
+      "aws_secret_access_key = SECRET",
+      "aws_session_token = TOKEN",
+    ].join("\n"));
+
+    const origToken = process.env.TEST_CC_WEBHOOK_TOKEN;
+    process.env.TEST_CC_WEBHOOK_TOKEN = "secret-header-val";
+
+    const { syncCredentials } = await freshImport("credential-sync.mjs");
+
+    let stderrOutput = "";
+    const origWrite = process.stderr.write;
+    process.stderr.write = (msg) => { stderrOutput += msg; };
+
+    syncCredentials({
+      profile: "default",
+      syncTargets: [
+        {
+          type: "webhook",
+          url: "https://127.0.0.1:1/creds",
+          method: "PUT",
+          remoteProfile: "synced",
+          headers: {
+            Authorization: "Bearer ${TEST_CC_WEBHOOK_TOKEN}",
+            "X-Missing": "${DEFINITELY_UNSET_CC_VAR}",
+          },
+        },
+      ],
+      syncCooldownSeconds: 0,
+      syncTimeoutSeconds: 1,
+    });
+
+    await new Promise((r) => setTimeout(r, 500));
+    process.stderr.write = origWrite;
+    if (origToken === undefined) delete process.env.TEST_CC_WEBHOOK_TOKEN;
+    else process.env.TEST_CC_WEBHOOK_TOKEN = origToken;
+
+    assert.ok(stderrOutput.includes("webhook https://127.0.0.1:1/creds failed:"));
+  });
+
+  it("logs stderr and exit code when sync command fails", async () => {
+    home = makeTmpHome();
+    setHome(home);
+    writeCredentials(home, [
+      "[default]",
+      "aws_access_key_id = AKID",
+      "aws_secret_access_key = SECRET",
+      "aws_session_token = TOKEN",
+      "aws_session_expiration = 2099-01-01T00:00:00Z",
+    ].join("\n"));
+
+    const { syncCredentials } = await freshImport("credential-sync.mjs");
+
+    let stderrOutput = "";
+    const origWrite = process.stderr.write;
+    process.stderr.write = (msg) => { stderrOutput += msg; };
+
+    syncCredentials({
+      profile: "default",
+      expirationField: "aws_session_expiration",
+      syncTargets: [
+        {
+          type: "command",
+          remoteProfile: "remote-cmd",
+          command: "echo boom >&2; exit 2",
+        },
+      ],
+      syncCooldownSeconds: 0,
+      syncTimeoutSeconds: 5,
+    });
+
+    await new Promise((r) => setTimeout(r, 400));
+    process.stderr.write = origWrite;
+    assert.ok(stderrOutput.includes("sync command failed (exit 2)"));
+    assert.ok(stderrOutput.includes("boom"));
+  });
+
+  it("catches unexpected errors per target without aborting remaining targets", async () => {
+    home = makeTmpHome();
+    setHome(home);
+    writeCredentials(home, [
+      "[default]",
+      "aws_access_key_id = AKID",
+      "aws_secret_access_key = SECRET",
+      "aws_session_token = TOKEN",
+    ].join("\n"));
+
+    const { syncCredentials } = await freshImport("credential-sync.mjs");
+
+    let stderrOutput = "";
+    const origWrite = process.stderr.write;
+    process.stderr.write = (msg) => { stderrOutput += msg; };
+
+    syncCredentials({
+      profile: "default",
+      syncTargets: [
+        {
+          type: "webhook",
+          url: "https://127.0.0.1:1/bad-header",
+          headers: { Bad: 123 },
+        },
+        { type: "unknown-after-error" },
+      ],
+      syncCooldownSeconds: 0,
+      syncTimeoutSeconds: 1,
+    });
+
+    process.stderr.write = origWrite;
+    assert.ok(stderrOutput.includes("sync to https://127.0.0.1:1/bad-header failed:"));
+    assert.ok(stderrOutput.includes('unknown sync type "unknown-after-error"'));
+  });
 });
