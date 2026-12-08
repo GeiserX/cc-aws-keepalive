@@ -45,6 +45,15 @@ Needs Node 18 or newer and a `~/.aws/credentials` file. The installer creates a 
 - [Auto-login setup](docs/auto-login.md): keychain storage, an `expect` template, common pitfalls, Windows
 - [Credential sync](docs/credential-sync.md): SSH, webhook and command targets, and their security properties
 
+## Useful tools & discounts
+
+Other tools and discounts from the same author:
+
+- **[CashPilot](https://github.com/GeiserX/CashPilot)** — another project by the same author: a self-hosted dashboard that puts idle homelab hardware to work.
+- More tools and discounts across GeiserX projects: **[geiserx.github.io/referrals](https://geiserx.github.io/referrals/)**.
+
+<sub>Some links above may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep this project maintained. Direct support: [GitHub Sponsors](https://github.com/sponsors/geiserx) · [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).</sub>
+
 ## License
 
 [GPL-3.0-or-later](LICENSE)
