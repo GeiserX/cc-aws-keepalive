@@ -553,7 +553,25 @@ describe("syncWebhook and syncCommand execution", () => {
     try { rmSync(home, { recursive: true }); } catch {}
   });
 
-  it("expands env vars in webhook headers and logs connection errors", async () => {
+  it("expands env vars in webhook headers", async () => {
+    home = makeTmpHome();
+    setHome(home);
+    const { expandWebhookHeaders } = await freshImport("credential-sync.mjs");
+    const expanded = expandWebhookHeaders(
+      {
+        Authorization: "Bearer ${TEST_CC_WEBHOOK_TOKEN}",
+        "X-Missing": "${DEFINITELY_UNSET_CC_VAR}",
+      },
+      { TEST_CC_WEBHOOK_TOKEN: "secret-header-val" },
+    );
+    assert.deepEqual(expanded, {
+      Authorization: "Bearer secret-header-val",
+      "X-Missing": "",
+    });
+    assert.deepEqual(expandWebhookHeaders(undefined, {}), {});
+  });
+
+  it("logs webhook connection errors when delivery fails", async () => {
     home = makeTmpHome();
     setHome(home);
     writeCredentials(home, [
@@ -625,7 +643,7 @@ describe("syncWebhook and syncCommand execution", () => {
           {
             type: "command",
             remoteProfile: "remote-cmd",
-            command: "echo boom >&2; exit 2",
+            command: `"${process.execPath}" -e "process.stderr.write('boom\\n'); process.exit(2)"`,
           },
         ],
         syncCooldownSeconds: 0,

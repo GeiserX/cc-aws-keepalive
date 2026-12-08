@@ -102,6 +102,15 @@ function syncSsh(target, ini, config) {
   child.unref();
 }
 
+export function expandWebhookHeaders(targetHeaders, env = process.env) {
+  const expanded = {};
+  if (!targetHeaders) return expanded;
+  for (const [k, v] of Object.entries(targetHeaders)) {
+    expanded[k] = v.replace(/\$\{(\w+)\}/g, (_, name) => env[name] || "");
+  }
+  return expanded;
+}
+
 function syncWebhook(target, creds, config) {
   const timeout = (config.syncTimeoutSeconds ?? 15) * 1000;
   let url;
@@ -133,12 +142,8 @@ function syncWebhook(target, creds, config) {
   const headers = {
     "Content-Type": "application/json",
     "Content-Length": String(Buffer.byteLength(payload)),
+    ...expandWebhookHeaders(target.headers),
   };
-  if (target.headers) {
-    for (const [k, v] of Object.entries(target.headers)) {
-      headers[k] = v.replace(/\$\{(\w+)\}/g, (_, name) => process.env[name] || "");
-    }
-  }
 
   import("node:https").then(({ request }) => {
     const req = request(url, { method: target.method || "POST", headers, timeout }, (res) => {
