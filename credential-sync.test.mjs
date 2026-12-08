@@ -40,6 +40,17 @@ async function freshImport(mod) {
   return import(`./${mod}?bust=${importCounter}`);
 }
 
+function waitFor(predicate, timeoutMs = 4000, intervalMs = 20) {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
+    const tick = () => {
+      if (predicate() || Date.now() >= deadline) return resolve();
+      setTimeout(tick, intervalMs);
+    };
+    tick();
+  });
+}
+
 // ============================================================================
 // buildIniBlock — pure function
 // ============================================================================
@@ -479,17 +490,6 @@ describe("syncSsh remotePath validation", () => {
     // Should NOT contain remotePath error (will fail on connection, but that's fine)
     assert.ok(!stderrOutput.includes("invalid remotePath"));
   });
-
-function waitFor(predicate, timeoutMs = 4000, intervalMs = 20) {
-  return new Promise((resolve) => {
-    const deadline = Date.now() + timeoutMs;
-    const tick = () => {
-      if (predicate() || Date.now() >= deadline) return resolve();
-      setTimeout(tick, intervalMs);
-    };
-    tick();
-  });
-}
 
   it("supports sshPassword, sshArgs (array and string), user, remoteProfile, and expirationField", async () => {
     home = makeTmpHome();
