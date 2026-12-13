@@ -38,7 +38,7 @@ function buildIniBlock(profile, creds, expirationField) {
   return ini;
 }
 
-function syncSsh(target, ini, config) {
+function syncSsh(target, ini, config, spawnFn = spawn) {
   const timeout = (config.syncTimeoutSeconds ?? 15) * 1000;
   const remotePath = target.remotePath || "~/.aws/credentials";
 
@@ -78,7 +78,7 @@ function syncSsh(target, ini, config) {
   if (target.user) sshArgs.push("-l", target.user);
   sshArgs.push(target.host, remoteCmd);
 
-  const child = spawn(sshBinary, sshArgs, {
+  const child = spawnFn(sshBinary, sshArgs, {
     stdio: ["pipe", "ignore", "pipe"],
     timeout,
     ...(spawnEnv && { env: spawnEnv }),
@@ -111,7 +111,7 @@ export function expandWebhookHeaders(targetHeaders, env = process.env) {
   return expanded;
 }
 
-function syncWebhook(target, creds, config) {
+function syncWebhook(target, creds, config, httpsRequest) {
   const timeout = (config.syncTimeoutSeconds ?? 15) * 1000;
   let url;
   try { url = new URL(target.url); } catch {
@@ -145,7 +145,11 @@ function syncWebhook(target, creds, config) {
     ...expandWebhookHeaders(target.headers),
   };
 
-  import("node:https").then(({ request }) => {
+  const getRequest = httpsRequest
+    ? Promise.resolve(httpsRequest)
+    : import("node:https").then(({ request }) => request);
+
+  getRequest.then((request) => {
     const req = request(url, { method: target.method || "POST", headers, timeout }, (res) => {
       if (res.statusCode >= 400) {
         process.stderr.write(`cc-aws-keepalive: webhook ${target.url} returned ${res.statusCode}\n`);
@@ -199,7 +203,7 @@ function syncCommand(target, creds, config) {
   child.unref();
 }
 
-export function syncCredentials(config) {
+export function syncCredentials(config, deps = {}) {
   if (!config.syncTargets?.length) return;
   if (!shouldSync(config)) return;
 
@@ -225,10 +229,10 @@ export function syncCredentials(config) {
 
       switch (target.type) {
         case "ssh":
-          syncSsh(target, targetIni, config);
+          syncSsh(target, targetIni, config, deps.spawn);
           break;
         case "webhook":
-          syncWebhook(target, creds, config);
+          syncWebhook(target, creds, config, deps.httpsRequest);
           break;
         case "command":
           syncCommand(target, creds, config);
