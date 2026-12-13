@@ -508,6 +508,26 @@ describe("syncSsh remotePath validation", () => {
     const origWrite = process.stderr.write;
     process.stderr.write = (msg) => { stderrOutput += msg; };
 
+    const spawned = [];
+    const fakeSpawn = (cmd, args, opts) => {
+      const record = { cmd, args: [...args], opts, stdin: "" };
+      spawned.push(record);
+      const handlers = {};
+      return {
+        stdin: {
+          on: () => {},
+          write: (chunk) => { record.stdin += String(chunk); },
+          end: () => {},
+        },
+        stderr: { on: () => {} },
+        on: (ev, fn) => {
+          handlers[ev] = fn;
+          if (ev === "close") queueMicrotask(() => fn(1));
+        },
+        unref: () => {},
+      };
+    };
+
     try {
       syncCredentials({
         profile: "default",
@@ -531,10 +551,28 @@ describe("syncSsh remotePath validation", () => {
         ],
         syncCooldownSeconds: 0,
         syncTimeoutSeconds: 1,
-      });
+      }, { spawn: fakeSpawn });
 
       await waitFor(() => stderrOutput.includes("sync to 127.0.0.1"));
       assert.ok(!stderrOutput.includes("invalid remotePath"));
+      assert.equal(spawned.length, 2);
+
+      // First target: sshpass + array sshArgs + user + remoteProfile
+      assert.equal(spawned[0].cmd, "sshpass");
+      assert.equal(spawned[0].args[0], "-e");
+      assert.equal(spawned[0].args[1], "ssh");
+      assert.ok(spawned[0].args.includes("-p") && spawned[0].args[spawned[0].args.indexOf("-p") + 1] === "1");
+      assert.ok(spawned[0].args.includes("-l") && spawned[0].args[spawned[0].args.indexOf("-l") + 1] === "testuser");
+      assert.equal(spawned[0].opts.env.SSHPASS, "dummy-password");
+      assert.ok(spawned[0].stdin.includes("[remote-prof]\n"));
+      assert.ok(spawned[0].stdin.includes("aws_access_key_id = "));
+      assert.ok(spawned[0].stdin.includes("aws_session_token = "));
+
+      // Second target: plain ssh + string sshArgs + default profile
+      assert.equal(spawned[1].cmd, "ssh");
+      assert.ok(spawned[1].args.includes("-p") && spawned[1].args[spawned[1].args.indexOf("-p") + 1] === "1");
+      assert.equal(spawned[1].opts.env, undefined);
+      assert.ok(spawned[1].stdin.includes("[default]\n"));
     } finally {
       process.stderr.write = origWrite;
     }
@@ -582,13 +620,28 @@ describe("syncWebhook and syncCommand execution", () => {
     ].join("\n"));
 
     const origToken = process.env.TEST_CC_WEBHOOK_TOKEN;
+    const origUnset = process.env.DEFINITELY_UNSET_CC_VAR;
     process.env.TEST_CC_WEBHOOK_TOKEN = "secret-header-val";
+    delete process.env.DEFINITELY_UNSET_CC_VAR;
 
     const { syncCredentials } = await freshImport("credential-sync.mjs");
 
     let stderrOutput = "";
     const origWrite = process.stderr.write;
     process.stderr.write = (msg) => { stderrOutput += msg; };
+
+    let capturedReq = null;
+    const fakeHttpsRequest = (url, options, _cb) => {
+      capturedReq = { url: String(url), options, body: "" };
+      return {
+        on: (ev, fn) => {
+          if (ev === "error") queueMicrotask(() => fn(new Error("ECONNREFUSED")));
+        },
+        write: (chunk) => { capturedReq.body += String(chunk); },
+        end: () => {},
+        destroy: () => {},
+      };
+    };
 
     try {
       syncCredentials({
@@ -607,14 +660,20 @@ describe("syncWebhook and syncCommand execution", () => {
         ],
         syncCooldownSeconds: 0,
         syncTimeoutSeconds: 1,
-      });
+      }, { httpsRequest: fakeHttpsRequest });
 
       await waitFor(() => stderrOutput.includes("webhook https://127.0.0.1:1/creds failed:"));
       assert.ok(stderrOutput.includes("webhook https://127.0.0.1:1/creds failed:"));
+      assert.ok(capturedReq, "expected webhook request to be issued");
+      assert.equal(capturedReq.options.method, "PUT");
+      assert.equal(capturedReq.options.headers.Authorization, "Bearer secret-header-val");
+      assert.equal(capturedReq.options.headers["X-Missing"], "");
     } finally {
       process.stderr.write = origWrite;
       if (origToken === undefined) delete process.env.TEST_CC_WEBHOOK_TOKEN;
       else process.env.TEST_CC_WEBHOOK_TOKEN = origToken;
+      if (origUnset === undefined) delete process.env.DEFINITELY_UNSET_CC_VAR;
+      else process.env.DEFINITELY_UNSET_CC_VAR = origUnset;
     }
   });
 
